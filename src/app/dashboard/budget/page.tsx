@@ -2,14 +2,25 @@
 
 import Header from '@/components/dashboard/Header';
 import { useDashboard } from '@/components/dashboard/DashboardContext';
+import { showWeddingToast } from '@/lib/wedding-swal';
 import { AlertCircle, CheckCircle2, Calendar, Receipt } from 'lucide-react';
 
 export default function BudgetPage() {
   const { budgetItems, toggleMilestone, wedding } = useDashboard();
   const targetBudget = Number(wedding.target_budget || 0);
 
-  const toggleMilestonePaid = (itemId: string, milestoneId: string) => {
-    void toggleMilestone(itemId, milestoneId);
+  const toggleMilestonePaid = async (itemId: string, milestoneId: string) => {
+    const item = budgetItems.find((b) => b.id === itemId);
+    const ms = item?.milestones?.find((m) => m.id === milestoneId);
+    await toggleMilestone(itemId, milestoneId);
+    if (ms) {
+      const nextPaid = !ms.is_paid;
+      void showWeddingToast({
+        title: nextPaid ? 'Pembayaran Termin Dicatat!' : 'Status Termin Diubah',
+        text: `${item?.item_name ?? 'Vendor'} — ${ms.milestone_title}`,
+        icon: nextPaid ? 'success' : 'info',
+      });
+    }
   };
 
   const totalActual = budgetItems.reduce((acc, curr) => acc + Number(curr.actual_cost || 0), 0);

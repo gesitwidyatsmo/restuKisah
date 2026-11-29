@@ -36,7 +36,7 @@ export default function Header({
       : `${countdown.days} Hari Menuju Hari-H`;
 
   return (
-    <header className="bg-white border-b-2 border-[#1C1917] px-4 sm:px-6 py-3.5 sm:py-4 flex flex-row items-center justify-between gap-3 sticky top-0 z-20">
+    <header className="bg-white border-b-2 border-[#1C1917] px-4 sm:px-6 py-3.5 sm:py-4 flex flex-row items-center justify-between gap-3 sticky top-0 z-20 print:hidden">
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={handleToggle}

@@ -27,7 +27,10 @@ import {
 
 export default function DashboardOverviewPage() {
   const [copied, setCopied] = useState(false);
-  const { wedding, checklists, budgetItems, stats, toggleChecklist } = useDashboard();
+  const { wedding, adminRegionProfile, checklists, budgetItems, stats, toggleChecklist } =
+    useDashboard();
+  const isCapil = adminRegionProfile.marriage_type === 'disdukcapil';
+  const isDki = adminRegionProfile.region_mode === 'dki_ptsp';
   const [countdown, setCountdown] = useState(() =>
     getWeddingCountdownParts(wedding.wedding_date)
   );
@@ -134,7 +137,7 @@ export default function DashboardOverviewPage() {
             <div>
               <div className="flex items-center justify-between mb-2 sm:mb-3">
                 <span className="text-[11px] sm:text-xs font-bold text-stone-500 uppercase tracking-wider">
-                  Berkas KUA
+                  {isCapil ? 'Berkas Catatan Sipil' : 'Berkas KUA'}
                 </span>
                 <div className="w-8 h-8 rounded-lg bg-blue-200 border border-[#1C1917] flex items-center justify-center">
                   <FileText className="w-4 h-4 text-[#1C1917]" />
@@ -336,8 +339,19 @@ export default function DashboardOverviewPage() {
                 <div className="p-3 rounded-xl border-2 border-[#1C1917] bg-blue-50 flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
                   <div className="text-[11px] sm:text-xs text-blue-900">
-                    <span className="font-bold">Pengingat KUA:</span> Pendaftaran SIMKAH &
-                    berkas N1-N4 disarankan selesai sebelum <strong>{kuaDeadline}</strong>.
+                    {isCapil ? (
+                      <>
+                        <span className="font-bold">Pengingat Catatan Sipil:</span> Berkas
+                        pengantar {isDki ? 'PTSP/JakEvo' : 'kelurahan'} &amp; surat pemberkatan
+                        disarankan siap sebelum <strong>{kuaDeadline}</strong>.
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-bold">Pengingat KUA:</span> Pendaftaran SIMKAH &amp;{' '}
+                        {isDki ? 'berkas PTSP/JakEvo & N1-N4' : 'berkas N1-N4'} disarankan
+                        selesai sebelum <strong>{kuaDeadline}</strong>.
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

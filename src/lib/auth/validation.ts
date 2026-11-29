@@ -25,10 +25,14 @@ export const RESERVED_SLUGS = new Set([
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
 export function validateEmail(email: string): string | null {
-  const trimmed = email.trim();
-  if (!trimmed) return 'Email wajib diisi.';
-  if (!EMAIL_REGEX.test(trimmed)) return 'Format email tidak valid.';
+  const normalized = normalizeEmail(email);
+  if (!normalized) return 'Email wajib diisi.';
+  if (!EMAIL_REGEX.test(normalized)) return 'Format email tidak valid.';
   return null;
 }
 
@@ -124,33 +128,75 @@ export function getClientActionOrigin(): string {
   return getSiteOrigin();
 }
 
-export function mapAuthErrorToIndonesian(message: string): string {
+const AUTH_ERROR_RULES: Array<{
+  codes?: string[];
+  patterns?: RegExp[];
+  text: string;
+}> = [
+  {
+    codes: ['invalid_credentials'],
+    patterns: [/invalid login credentials/],
+    text: 'Email atau kata sandi salah. Silakan periksa kembali.',
+  },
+  {
+    codes: ['email_not_confirmed'],
+    patterns: [/email not confirmed/],
+    text: 'Email Anda belum diverifikasi. Silakan cek kotak masuk atau folder spam email Anda.',
+  },
+  {
+    codes: ['user_already_exists', 'email_exists'],
+    patterns: [/user already registered/, /already been registered/],
+    text: 'Email ini sudah terdaftar. Silakan masuk ke akun Anda.',
+  },
+  {
+    codes: ['email_address_invalid'],
+    patterns: [/email address .* is invalid/, /unable to validate email address/],
+    text: 'Alamat email ditolak server autentikasi (tidak valid atau tidak mendukung email uji/bounce). Gunakan alamat email aktif yang valid atau masuk dengan Google.',
+  },
+  {
+    codes: ['email_address_not_authorized'],
+    patterns: [/not authorized/],
+    text: 'Alamat email belum diizinkan oleh konfigurasi pengirim email (SMTP) server. Aktifkan Custom SMTP di Supabase atau gunakan Daftar dengan Google.',
+  },
+  {
+    codes: ['over_email_send_rate_limit', 'over_request_rate_limit'],
+    patterns: [/rate limit/, /too many requests/],
+    text: 'Terlalu banyak percobaan dalam waktu singkat. Mohon tunggu beberapa saat lalu coba lagi.',
+  },
+  {
+    codes: ['weak_password'],
+    patterns: [/password should be at least/],
+    text: 'Kata sandi terlalu lemah atau terlalu pendek. Gunakan minimal 8 karakter dengan kombinasi huruf dan angka.',
+  },
+  {
+    codes: ['same_password'],
+    patterns: [/same password/, /new password should be different/],
+    text: 'Kata sandi baru harus berbeda dari kata sandi sebelumnya.',
+  },
+  {
+    codes: ['signup_disabled', 'email_provider_disabled'],
+    text: 'Pendaftaran melalui email saat ini sedang dinonaktifkan.',
+  },
+  {
+    codes: ['otp_expired', 'session_expired'],
+    patterns: [/auth session missing/, /expired/],
+    text: 'Sesi verifikasi sudah kedaluwarsa. Silakan ajukan tautan baru.',
+  },
+  {
+    patterns: [/network/, /fetch/],
+    text: 'Koneksi ke server autentikasi gagal. Periksa jaringan internet Anda.',
+  },
+];
+
+export function mapAuthErrorToIndonesian(message: string, code?: string): string {
   const lower = message.toLowerCase();
+  const normalizedCode = code?.toLowerCase();
 
-  if (lower.includes('invalid login credentials')) {
-    return 'Email atau kata sandi salah. Silakan periksa kembali.';
-  }
-  if (lower.includes('email not confirmed')) {
-    return 'Email Anda belum diverifikasi. Silakan cek kotak masuk atau folder spam email Anda.';
-  }
-  if (lower.includes('user already registered') || lower.includes('already been registered')) {
-    return 'Email ini sudah terdaftar. Silakan masuk ke akun Anda.';
-  }
-  if (lower.includes('rate limit') || lower.includes('too many requests')) {
-    return 'Terlalu banyak percobaan dalam waktu singkat. Mohon tunggu beberapa saat lalu coba lagi.';
-  }
-  if (lower.includes('password should be at least')) {
-    return 'Kata sandi terlalu pendek. Gunakan minimal 8 karakter dengan kombinasi huruf dan angka.';
-  }
-  if (lower.includes('same password') || lower.includes('new password should be different')) {
-    return 'Kata sandi baru harus berbeda dari kata sandi sebelumnya.';
-  }
-  if (lower.includes('auth session missing') || lower.includes('expired')) {
-    return 'Sesi verifikasi sudah kedaluwarsa. Silakan ajukan tautan baru.';
-  }
-  if (lower.includes('network') || lower.includes('fetch')) {
-    return 'Koneksi ke server autentikasi gagal. Periksa jaringan internet Anda.';
-  }
+  const matched = AUTH_ERROR_RULES.find(
+    (rule) =>
+      (normalizedCode && rule.codes?.includes(normalizedCode)) ||
+      rule.patterns?.some((pattern) => pattern.test(lower))
+  );
 
-  return message || 'Terjadi kesalahan pada proses autentikasi.';
+  return matched?.text ?? (message || 'Terjadi kesalahan pada proses autentikasi.');
 }

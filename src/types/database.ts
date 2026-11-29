@@ -1,7 +1,25 @@
 export type WeddingStatus = 'planning' | 'published' | 'completed' | 'archived';
 export type MemberRole = 'owner' | 'partner' | 'organizer' | 'collaborator' | 'receptionist';
 export type AdminDocStage = 'rt_rw' | 'kelurahan' | 'kesehatan' | 'kua_disdukcapil';
-export type AdminDocStatus = 'not_started' | 'in_progress' | 'ready_to_submit' | 'completed';
+export type AdminDocStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'ready_to_submit'
+  | 'completed'
+  | 'not_applicable';
+export type AdminApplicantSide = 'both' | 'groom' | 'bride';
+export type AdminRegionMode = 'umum' | 'dki_ptsp' | 'desa_adat';
+export type AdminMarriageType = 'kua' | 'disdukcapil';
+export type AdminDomicileMode = 'same_district' | 'different_district';
+export type AdminExtraCondition = 'duda_janda' | 'tni_polri' | 'under_21' | 'under_19';
+
+export interface AdminRegionProfile {
+  region_mode: AdminRegionMode;
+  marriage_type: AdminMarriageType;
+  domicile_mode: AdminDomicileMode;
+  extra_conditions: AdminExtraCondition[];
+  is_configured?: boolean;
+}
 export type ChecklistStatus = 'todo' | 'in_progress' | 'done';
 export type BudgetCategory = 
   | 'venue' 
@@ -40,6 +58,7 @@ export interface Wedding {
   location_city: string;
   target_budget: number;
   status: WeddingStatus;
+  admin_region_profile?: AdminRegionProfile;
   created_at: string;
 }
 
@@ -49,6 +68,9 @@ export interface AdminDocument {
   stage: AdminDocStage;
   document_name: string;
   status: AdminDocStatus;
+  applicant_side?: AdminApplicantSide;
+  is_required?: boolean;
+  template_key?: string;
   file_url?: string;
   due_date?: string;
   notes?: string;

@@ -7,6 +7,7 @@ import { ensureUserProfile, getUserWeddingsWithRole } from '@/lib/auth/dal';
 import {
   getSiteOrigin,
   mapAuthErrorToIndonesian,
+  normalizeEmail,
   normalizeIndonesianPhone,
   sanitizeNextPath,
   validateEmail,
@@ -34,7 +35,7 @@ export async function loginAction(
   _prevState: AuthActionState | undefined,
   formData: FormData
 ): Promise<AuthActionState> {
-  const email = String(formData.get('email') ?? '').trim();
+  const email = normalizeEmail(String(formData.get('email') ?? ''));
   const password = String(formData.get('password') ?? '');
   const nextPath = sanitizeNextPath(String(formData.get('next') ?? ''), '/dashboard');
 
@@ -56,7 +57,7 @@ export async function loginAction(
     const rawMsg = error?.message ?? 'Login gagal.';
     const isUnverified = rawMsg.toLowerCase().includes('email not confirmed');
     return {
-      error: mapAuthErrorToIndonesian(rawMsg),
+      error: mapAuthErrorToIndonesian(rawMsg, error?.code),
       unverifiedEmail: isUnverified ? email : undefined,
     };
   }
@@ -76,7 +77,7 @@ export async function registerAction(
   formData: FormData
 ): Promise<AuthActionState> {
   const fullName = String(formData.get('fullName') ?? '').trim();
-  const email = String(formData.get('email') ?? '').trim();
+  const email = normalizeEmail(String(formData.get('email') ?? ''));
   const rawPhone = String(formData.get('phone') ?? '').trim();
   const password = String(formData.get('password') ?? '');
   const confirmPassword = String(formData.get('confirmPassword') ?? '');
@@ -117,7 +118,7 @@ export async function registerAction(
   });
 
   if (error) {
-    return { error: mapAuthErrorToIndonesian(error.message) };
+    return { error: mapAuthErrorToIndonesian(error.message, error.code) };
   }
 
   if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
@@ -143,7 +144,7 @@ export async function resendVerificationAction(
   _prevState: AuthActionState | undefined,
   formData: FormData
 ): Promise<AuthActionState> {
-  const email = String(formData.get('email') ?? '').trim();
+  const email = normalizeEmail(String(formData.get('email') ?? ''));
   const emailError = validateEmail(email);
   if (emailError) {
     return { error: emailError };
@@ -162,7 +163,7 @@ export async function resendVerificationAction(
 
   if (error) {
     return {
-      error: mapAuthErrorToIndonesian(error.message),
+      error: mapAuthErrorToIndonesian(error.message, error.code),
       email,
       requiresEmailVerification: true,
     };
@@ -179,7 +180,7 @@ export async function forgotPasswordAction(
   _prevState: AuthActionState | undefined,
   formData: FormData
 ): Promise<AuthActionState> {
-  const email = String(formData.get('email') ?? '').trim();
+  const email = normalizeEmail(String(formData.get('email') ?? ''));
   const emailError = validateEmail(email);
   if (emailError) {
     return { error: emailError };
@@ -193,7 +194,7 @@ export async function forgotPasswordAction(
   });
 
   if (error) {
-    return { error: mapAuthErrorToIndonesian(error.message) };
+    return { error: mapAuthErrorToIndonesian(error.message, error.code) };
   }
 
   return {
@@ -231,7 +232,7 @@ export async function resetPasswordAction(
 
   const { error } = await supabase.auth.updateUser({ password });
   if (error) {
-    return { error: mapAuthErrorToIndonesian(error.message) };
+    return { error: mapAuthErrorToIndonesian(error.message, error.code) };
   }
 
   const memberships = await getUserWeddingsWithRole(user.id);

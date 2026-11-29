@@ -149,3 +149,151 @@
   animation: twinkle 4s ease-in-out 2s infinite;
 }
 
+/* ============================================================================
+ * RESTUKISAH WEDDING SWEETALERT2 THEME (Soft Neobrutalism + Warm Parchment)
+ * ============================================================================ */
+.rk-swal-backdrop {
+  backdrop-filter: blur(4px);
+}
+
+.rk-swal-popup {
+  background: linear-gradient(180deg, #FFFFFF 0%, #FAF8F5 100%) !important;
+  border: 2.5px solid #1C1917 !important;
+  border-radius: 1.5rem !important;
+  box-shadow: 6px 6px 0px 0px #1C1917 !important;
+  padding: 1.5rem 1.5rem 1.35rem !important;
+  color: #1C1917 !important;
+  max-width: 26rem !important;
+}
+
+.rk-swal-popup::before {
+  content: '';
+  display: block;
+  width: 3.5rem;
+  height: 4px;
+  margin: 0 auto 0.5rem;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #FB7185 0%, #F59E0B 100%);
+}
+
+.rk-swal-title {
+  font-family: var(--font-cormorant), Georgia, serif !important;
+  font-size: 1.45rem !important;
+  font-weight: 700 !important;
+  color: #1C1917 !important;
+  line-height: 1.25 !important;
+  padding-top: 0.25rem !important;
+}
+
+.rk-swal-html {
+  font-size: 0.8125rem !important;
+  line-height: 1.55 !important;
+  color: #57534E !important;
+  margin-top: 0.35rem !important;
+}
+
+.rk-swal-actions {
+  gap: 0.625rem !important;
+  margin-top: 1.25rem !important;
+  width: 100% !important;
+}
+
+.rk-swal-confirm,
+.rk-swal-cancel {
+  border: 2px solid #1C1917 !important;
+  border-radius: 0.85rem !important;
+  padding: 0.625rem 1.15rem !important;
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  min-height: 42px !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease !important;
+}
+
+.rk-swal-confirm {
+  background-color: #FDA4AF !important;
+  color: #1C1917 !important;
+  box-shadow: 3px 3px 0px 0px #1C1917 !important;
+}
+
+.rk-swal-confirm:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px 0px #1C1917 !important;
+}
+
+.rk-swal-confirm:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0px 0px 0px 0px #1C1917 !important;
+}
+
+.rk-swal-confirm-danger {
+  background-color: #F43F5E !important;
+  color: #FFFFFF !important;
+}
+
+.rk-swal-confirm-emerald {
+  background-color: #6EE7B7 !important;
+  color: #1C1917 !important;
+}
+
+.rk-swal-cancel {
+  background-color: #FFFFFF !important;
+  color: #1C1917 !important;
+  box-shadow: 2px 2px 0px 0px #1C1917 !important;
+}
+
+.rk-swal-cancel:hover {
+  background-color: #F5F5F4 !important;
+}
+
+.rk-swal-toast {
+  background: #FFFFFF !important;
+  border: 2px solid #1C1917 !important;
+  border-radius: 1rem !important;
+  box-shadow: 4px 4px 0px 0px #1C1917 !important;
+  padding: 0.75rem 1rem !important;
+  color: #1C1917 !important;
+}
+
+.rk-swal-toast-title {
+  font-size: 0.8125rem !important;
+  font-weight: 700 !important;
+  color: #1C1917 !important;
+  margin: 0 !important;
+}
+
+.rk-swal-toast-html {
+  font-size: 0.725rem !important;
+  color: #57534E !important;
+  margin: 0.15rem 0 0 !important;
+}
+
+.rk-swal-timer-bar {
+  background: linear-gradient(90deg, #FB7185 0%, #F59E0B 100%) !important;
+  height: 3px !important;
+}
+
+/* ============================================================================
+ * PRINT / PDF STYLES (A4 Clean Document Output)
+ * ============================================================================ */
+@page {
+  size: A4 portrait;
+  margin: 12mm 14mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #1c1917 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .bg-canvas-pattern {
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+}
+

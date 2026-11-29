@@ -11,11 +11,11 @@ function InnerDashboardLayout({ children }: { children: React.ReactNode }) {
     useDashboard();
 
   return (
-    <div className="min-h-screen flex bg-canvas-pattern">
+    <div className="min-h-screen flex bg-canvas-pattern print:block print:min-h-0 print:bg-white">
       <Sidebar isMobileOpen={isMobileNavOpen} onCloseMobile={closeMobileNav} />
-      <div className="flex-1 flex flex-col min-w-0 w-full overflow-x-hidden">
+      <div className="flex-1 flex flex-col min-w-0 w-full overflow-x-hidden print:block print:overflow-visible">
         {actionError && (
-          <div className="bg-rose-100 border-b-2 border-[#1C1917] px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs font-bold text-rose-950">
+          <div className="bg-rose-100 border-b-2 border-[#1C1917] px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs font-bold text-rose-950 print:hidden">
             <span>{actionError}</span>
             <button
               type="button"
@@ -26,7 +26,7 @@ function InnerDashboardLayout({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         )}
-        <main className="flex-1 pb-16">{children}</main>
+        <main className="flex-1 pb-16 print:pb-0">{children}</main>
       </div>
     </div>
   );

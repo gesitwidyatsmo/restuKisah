@@ -13,6 +13,11 @@ import {
 import { ParticleEffectType } from '@/components/effects/FallingParticlesCanvas';
 import { getClientActionOrigin, normalizeIndonesianPhone } from '@/lib/auth/validation';
 import {
+  confirmWeddingAction,
+  showWeddingModal,
+  showWeddingToast,
+} from '@/lib/wedding-swal';
+import {
   Sparkles,
   ExternalLink,
   CreditCard,
@@ -71,9 +76,14 @@ export default function UndanganSettingsPage() {
 
   const handleCopyLink = () => {
     const origin = getClientActionOrigin();
-    void navigator.clipboard.writeText(`${origin}/${formData.slug || wedding.slug}`);
+    const url = `${origin}/${formData.slug || wedding.slug}`;
+    void navigator.clipboard.writeText(url);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
+    void showWeddingToast({
+      title: 'Link Undangan Disalin!',
+      text: url,
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -100,8 +110,23 @@ export default function UndanganSettingsPage() {
     if (result.success) {
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);
+      void showWeddingModal({
+        title: 'Undangan Berhasil Diperbarui!',
+        text: 'Semua perubahan tema, profil mempelai, acara, dan amplop digital telah tersimpan.',
+        icon: 'success',
+        confirmText: 'Mantap!',
+        variant: 'emerald',
+      });
     } else {
-      setErrorMessage(result.error || 'Gagal menyimpan ke Supabase');
+      const msg = result.error || 'Gagal menyimpan ke Supabase';
+      setErrorMessage(msg);
+      void showWeddingModal({
+        title: 'Gagal Menyimpan Undangan',
+        text: msg,
+        icon: 'error',
+        confirmText: 'Tutup',
+        variant: 'danger',
+      });
     }
   };
 
@@ -123,11 +148,20 @@ export default function UndanganSettingsPage() {
     }));
   };
 
-  const handleRemoveEvent = (id: string) => {
+  const handleRemoveEvent = async (id: string) => {
+    const confirmed = await confirmWeddingAction({
+      title: 'Hapus Rangkaian Acara?',
+      text: 'Jadwal acara ini akan dihapus dari tampilan undangan digital Anda.',
+      confirmText: 'Ya, Hapus Acara',
+      cancelText: 'Batal',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     setFormData((prev) => ({
       ...prev,
       events: prev.events.filter((e) => e.id !== id),
     }));
+    void showWeddingToast({ title: 'Acara Dihapus', icon: 'info' });
   };
 
   const handleUpdateEvent = (index: number, field: string, val: string) => {
@@ -158,7 +192,15 @@ export default function UndanganSettingsPage() {
     }));
   };
 
-  const handleRemoveBank = (id: string) => {
+  const handleRemoveBank = async (id: string) => {
+    const confirmed = await confirmWeddingAction({
+      title: 'Hapus Rekening Amplop Digital?',
+      text: 'Rekening ini akan dihapus dari daftar hadiah undangan digital.',
+      confirmText: 'Ya, Hapus Rekening',
+      cancelText: 'Batal',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     setFormData((prev) => ({
       ...prev,
       paymentMethods: {
@@ -166,6 +208,7 @@ export default function UndanganSettingsPage() {
         bankAccounts: prev.paymentMethods.bankAccounts.filter((b) => b.id !== id),
       },
     }));
+    void showWeddingToast({ title: 'Rekening Dihapus', icon: 'info' });
   };
 
   const handleUpdateBank = (index: number, field: string, val: string) => {

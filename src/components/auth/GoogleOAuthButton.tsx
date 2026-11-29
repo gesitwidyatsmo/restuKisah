@@ -37,7 +37,7 @@ export default function GoogleOAuthButton({
       });
 
       if (error) {
-        setOauthError(mapAuthErrorToIndonesian(error.message));
+        setOauthError(mapAuthErrorToIndonesian(error.message, error.code));
         setIsLoading(false);
       }
     } catch (err) {

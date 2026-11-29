@@ -16,6 +16,7 @@ import type {
   Wish,
 } from '@/types/database';
 import type { WeddingFullData } from '@/lib/wedding-data-service';
+import { sortAdminDocuments } from '@/lib/admin-kua-presets';
 
 export interface WeddingMembershipItem {
   wedding: Wedding;
@@ -222,7 +223,7 @@ export const getWeddingInitialBundle = cache(
         ...(wedding as Wedding),
         target_budget: Number((wedding as Wedding).target_budget ?? 0),
       },
-      adminDocuments: (docs ?? []) as AdminDocument[],
+      adminDocuments: sortAdminDocuments((docs ?? []) as AdminDocument[]),
       checklists: (checklists ?? []) as ChecklistItem[],
       budgetItems: normalizedBudgets,
       guests: normalizedGuests,

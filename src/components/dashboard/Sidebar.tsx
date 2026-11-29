@@ -72,8 +72,12 @@ interface SidebarProps {
 
 export default function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
-  const { wedding, userWeddings, switchWedding } = useDashboard();
+  const { wedding, adminRegionProfile, userWeddings, switchWedding } = useDashboard();
   const formattedShortDate = formatWeddingDateIndo(wedding.wedding_date, 'short');
+  const adminNavLabel =
+    adminRegionProfile.marriage_type === 'disdukcapil'
+      ? 'Administrasi Sipil'
+      : 'Administrasi KUA';
 
   const sidebarContent = (
     <div className="flex flex-col justify-between h-full bg-white border-r-2 border-[#1C1917] w-72">
@@ -158,6 +162,7 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }: Sidebar
           {navItems.map((item) => {
             const isActive = pathname === item.href;
             const Icon = item.icon;
+            const label = item.href === '/dashboard/administrasi' ? adminNavLabel : item.name;
 
             return (
               <Link
@@ -176,7 +181,7 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }: Sidebar
                   >
                     <Icon className="w-4 h-4 text-[#1C1917]" />
                   </div>
-                  <span>{item.name}</span>
+                  <span>{label}</span>
                 </div>
                 {isActive && <ChevronRight className="w-4 h-4 text-[#1C1917]" />}
               </Link>
@@ -212,7 +217,7 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }: Sidebar
 
   return (
     <>
-      <aside className="hidden lg:block w-72 sticky top-0 h-screen shrink-0 z-30">
+      <aside className="hidden lg:block w-72 sticky top-0 h-screen shrink-0 z-30 print:hidden">
         {sidebarContent}
       </aside>
 

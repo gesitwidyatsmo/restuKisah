@@ -7,6 +7,7 @@ import { useDashboard } from '@/components/dashboard/DashboardContext';
 import { Guest, GuestCategory } from '@/types/database';
 import { formatWeddingDateIndo } from '@/lib/wedding-data-service';
 import { getClientActionOrigin, normalizeIndonesianPhone } from '@/lib/auth/validation';
+import { showWeddingToast } from '@/lib/wedding-swal';
 import {
   Users,
   MessageCircle,
@@ -43,10 +44,11 @@ export default function TamuPage() {
     e.preventDefault();
     if (!newGuestName.trim()) return;
 
+    const guestName = newGuestName.trim();
     const normalizedPhone = normalizeIndonesianPhone(newGuestPhone);
 
     await addGuest({
-      name: newGuestName.trim(),
+      name: guestName,
       phone: normalizedPhone || undefined,
       category: newGuestCategory,
       allocated_pax: newGuestPax || 1,
@@ -58,6 +60,10 @@ export default function TamuPage() {
     setNewGuestPax(2);
     setNewGuestTable('');
     setShowAddModal(false);
+    void showWeddingToast({
+      title: 'Tamu Undangan Ditambahkan',
+      text: `${guestName} (${newGuestPax || 1} Pax)`,
+    });
   };
 
   const filteredGuests = guests.filter((g) => {

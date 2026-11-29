@@ -4,7 +4,10 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import {
   Wedding,
   AdminDocument,
+  AdminDocStage,
   AdminDocStatus,
+  AdminApplicantSide,
+  AdminRegionProfile,
   ChecklistItem,
   BudgetItem,
   PaymentMilestone,
@@ -13,6 +16,10 @@ import {
   Wish,
   Rsvp,
 } from '@/types/database';
+import {
+  sortAdminDocuments,
+  type PresetDocumentSpec,
+} from '@/lib/admin-kua-presets';
 import {
   mockWedding,
   mockAdminDocuments,
@@ -136,8 +143,9 @@ export function getKuaRecommendedDeadline(weddingDateStr?: string): string {
 }
 
 export function calculateOverviewStats(data: WeddingFullData): WeddingOverviewStats {
-  const docsCompleted = data.adminDocuments.filter((d) => d.status === 'completed').length;
-  const docsTotal = data.adminDocuments.length;
+  const activeDocs = data.adminDocuments.filter((d) => d.status !== 'not_applicable');
+  const docsCompleted = activeDocs.filter((d) => d.status === 'completed').length;
+  const docsTotal = activeDocs.length;
   const docsPercent = docsTotal > 0 ? Math.round((docsCompleted / docsTotal) * 100) : 0;
 
   const tasksCompleted = data.checklists.filter((t) => t.status === 'done').length;
@@ -279,13 +287,105 @@ export async function fetchWeddingFullDataFromSupabase(
       ...(wedding as Wedding),
       target_budget: Number((wedding as Wedding).target_budget ?? 0),
     },
-    adminDocuments: (docs ?? []) as AdminDocument[],
+    adminDocuments: sortAdminDocuments((docs ?? []) as AdminDocument[]),
     checklists: (checklists ?? []) as ChecklistItem[],
     budgetItems: normalizedBudgets,
     guests: normalizedGuests,
     rundown: (rundowns ?? []) as RundownItem[],
     wishes: (wishes ?? []) as Wish[],
   };
+}
+
+const ADMIN_PROFILE_LOCAL_PREFIX = 'restukisah_admin_profile_';
+const ADMIN_STORAGE_BUCKET = 'admin-documents';
+const ADMIN_STORAGE_PREFIX = `storage:${ADMIN_STORAGE_BUCKET}/`;
+const ALLOWED_ADMIN_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+const ALLOWED_ADMIN_EXTENSIONS = /\.(pdf|jpe?g|png|webp)$/i;
+
+function isMissingColumnError(message?: string): boolean {
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('column') &&
+    (lower.includes('does not exist') || lower.includes('schema cache'))
+  );
+}
+
+function isMissingFunctionError(message?: string, code?: string): boolean {
+  if (code === '42883' || code === 'PGRST202') return true;
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('could not find the function') ||
+    (lower.includes('function') && lower.includes('does not exist'))
+  );
+}
+
+function extractAdminStoragePath(fileUrl?: string | null): string | null {
+  if (!fileUrl || !fileUrl.startsWith(ADMIN_STORAGE_PREFIX)) return null;
+  const path = fileUrl.slice(ADMIN_STORAGE_PREFIX.length);
+  return path || null;
+}
+
+export function getLocalAdminRegionProfile(weddingId: string): AdminRegionProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${ADMIN_PROFILE_LOCAL_PREFIX}${weddingId}`);
+    return raw ? (JSON.parse(raw) as AdminRegionProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLocalAdminRegionProfile(
+  weddingId: string,
+  profile: AdminRegionProfile
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`${ADMIN_PROFILE_LOCAL_PREFIX}${weddingId}`, JSON.stringify(profile));
+  } catch {
+    // Abaikan jika storage penuh
+  }
+}
+
+export interface AdminDocCreateInput {
+  stage: AdminDocStage;
+  document_name: string;
+  status?: AdminDocStatus;
+  applicant_side?: AdminApplicantSide;
+  is_required?: boolean;
+  template_key?: string;
+  due_date?: string;
+  notes?: string;
+}
+
+export interface AdminDocUpdateInput {
+  stage?: AdminDocStage;
+  document_name?: string;
+  status?: AdminDocStatus;
+  applicant_side?: AdminApplicantSide;
+  is_required?: boolean;
+  due_date?: string | null;
+  notes?: string | null;
+  file_url?: string | null;
+}
+
+function formatAdminDocError(message?: string, attemptedStatus?: AdminDocStatus): string {
+  if (!message) return 'Terjadi kesalahan pada berkas administrasi.';
+  const lower = message.toLowerCase();
+  if (
+    (attemptedStatus === 'not_applicable' || lower.includes('not_applicable')) &&
+    (lower.includes('enum') || lower.includes('invalid input value'))
+  ) {
+    return 'Status "Tidak Berlaku" membutuhkan migrasi SQL terbaru (20261129_flexible_admin_kua.sql) di Supabase. Sebagai alternatif, Anda tetap dapat menghapus berkas yang tidak diperlukan.';
+  }
+  return message;
 }
 
 export async function updateDocStatusRemote(
@@ -297,6 +397,367 @@ export async function updateDocStatusRemote(
     .from('admin_documents')
     .update({ status: nextStatus })
     .eq('id', docId);
+  if (error) {
+    return { success: false, error: formatAdminDocError(error.message, nextStatus) };
+  }
+  return { success: true };
+}
+
+export async function addAdminDocumentRemote(
+  weddingId: string,
+  input: AdminDocCreateInput
+): Promise<{ success: boolean; doc?: AdminDocument; error?: string }> {
+  const supabase = createClient();
+  const basePayload = {
+    wedding_id: weddingId,
+    stage: input.stage,
+    document_name: input.document_name.trim(),
+    status: input.status ?? 'not_started',
+    due_date: input.due_date || null,
+    notes: input.notes?.trim() || null,
+  };
+
+  const extendedPayload = {
+    ...basePayload,
+    applicant_side: input.applicant_side ?? 'both',
+    is_required: input.is_required ?? true,
+    template_key: input.template_key ?? null,
+  };
+
+  let { data, error } = await supabase
+    .from('admin_documents')
+    .insert(extendedPayload)
+    .select('*')
+    .single();
+
+  if (error && isMissingColumnError(error.message)) {
+    const fallback = await supabase
+      .from('admin_documents')
+      .insert(basePayload)
+      .select('*')
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error || !data) {
+    return {
+      success: false,
+      error: error
+        ? formatAdminDocError(error.message, input.status)
+        : 'Gagal menambah berkas administrasi.',
+    };
+  }
+
+  return {
+    success: true,
+    doc: {
+      applicant_side: input.applicant_side ?? 'both',
+      is_required: input.is_required ?? true,
+      template_key: input.template_key,
+      ...(data as AdminDocument),
+    },
+  };
+}
+
+export async function updateAdminDocumentRemote(
+  docId: string,
+  patch: AdminDocUpdateInput
+): Promise<{ success: boolean; doc?: AdminDocument; error?: string }> {
+  const supabase = createClient();
+  const cleanPatch: Record<string, unknown> = {};
+  if (patch.stage !== undefined) cleanPatch.stage = patch.stage;
+  if (patch.document_name !== undefined) cleanPatch.document_name = patch.document_name.trim();
+  if (patch.status !== undefined) cleanPatch.status = patch.status;
+  if (patch.due_date !== undefined) cleanPatch.due_date = patch.due_date || null;
+  if (patch.notes !== undefined) cleanPatch.notes = patch.notes?.trim() || null;
+  if (patch.file_url !== undefined) cleanPatch.file_url = patch.file_url || null;
+  if (patch.applicant_side !== undefined) cleanPatch.applicant_side = patch.applicant_side;
+  if (patch.is_required !== undefined) cleanPatch.is_required = patch.is_required;
+
+  let { data, error } = await supabase
+    .from('admin_documents')
+    .update(cleanPatch)
+    .eq('id', docId)
+    .select('*')
+    .single();
+
+  if (error && isMissingColumnError(error.message)) {
+    const baseOnly = { ...cleanPatch };
+    delete baseOnly.applicant_side;
+    delete baseOnly.is_required;
+    const fallback = await supabase
+      .from('admin_documents')
+      .update(baseOnly)
+      .eq('id', docId)
+      .select('*')
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error || !data) {
+    return {
+      success: false,
+      error: error
+        ? formatAdminDocError(error.message, patch.status)
+        : 'Gagal memperbarui berkas.',
+    };
+  }
+  return { success: true, doc: data as AdminDocument };
+}
+
+export async function deleteAdminDocumentRemote(
+  docId: string,
+  fileUrl?: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const { error } = await supabase.from('admin_documents').delete().eq('id', docId);
+  if (error) {
+    return { success: false, error: error.message };
+  }
+
+  const storagePath = extractAdminStoragePath(fileUrl);
+  if (storagePath) {
+    await supabase.storage.from(ADMIN_STORAGE_BUCKET).remove([storagePath]);
+  }
+  return { success: true };
+}
+
+export async function saveAdminRegionProfileRemote(
+  weddingId: string,
+  profile: AdminRegionProfile
+): Promise<{ success: boolean; persistedRemote: boolean; error?: string }> {
+  const supabase = createClient();
+
+  const { error: rpcError } = await supabase.rpc('set_wedding_admin_region_profile', {
+    p_wedding_id: weddingId,
+    p_profile: profile,
+  });
+
+  if (!rpcError) {
+    setLocalAdminRegionProfile(weddingId, profile);
+    return { success: true, persistedRemote: true };
+  }
+
+  // Fallback jika fungsi RPC migrasi 20261129 belum dijalankan di Supabase
+  if (isMissingFunctionError(rpcError.message, rpcError.code)) {
+    const { data: updatedRow, error: updateError } = await supabase
+      .from('weddings')
+      .update({ admin_region_profile: profile })
+      .eq('id', weddingId)
+      .select('id')
+      .maybeSingle();
+
+    if (updateError) {
+      if (isMissingColumnError(updateError.message)) {
+        setLocalAdminRegionProfile(weddingId, profile);
+        return { success: true, persistedRemote: false };
+      }
+      return { success: false, persistedRemote: false, error: updateError.message };
+    }
+
+    if (!updatedRow) {
+      return {
+        success: false,
+        persistedRemote: false,
+        error:
+          'Profil daerah tidak tersimpan di database (khusus anggota non-owner membutuhkan migrasi SQL terbaru 20261129_flexible_admin_kua.sql).',
+      };
+    }
+
+    setLocalAdminRegionProfile(weddingId, profile);
+    return { success: true, persistedRemote: true };
+  }
+
+  return { success: false, persistedRemote: false, error: rpcError.message };
+}
+
+export async function syncAdminPresetDocumentsRemote(
+  weddingId: string,
+  toInsert: PresetDocumentSpec[],
+  toDeleteIds: string[],
+  toRestorePendingIds: string[]
+): Promise<{
+  success: boolean;
+  insertedDocs: AdminDocument[];
+  deletedIds: string[];
+  restoredIds: string[];
+  error?: string;
+}> {
+  const supabase = createClient();
+  let insertedDocs: AdminDocument[] = [];
+  const deletedIds: string[] = [];
+  const restoredIds: string[] = [];
+
+  if (toInsert.length > 0) {
+    const extendedRows = toInsert.map((item) => ({
+      wedding_id: weddingId,
+      stage: item.stage,
+      document_name: item.document_name,
+      status: 'not_started' as const,
+      applicant_side: item.applicant_side,
+      is_required: item.is_required,
+      template_key: item.template_key,
+      due_date: item.due_date || null,
+      notes: item.notes || null,
+    }));
+
+    let { data, error } = await supabase
+      .from('admin_documents')
+      .insert(extendedRows)
+      .select('*');
+
+    if (error && isMissingColumnError(error.message)) {
+      const baseRows = toInsert.map((item) => ({
+        wedding_id: weddingId,
+        stage: item.stage,
+        document_name: item.document_name,
+        status: 'not_started' as const,
+        due_date: item.due_date || null,
+        notes: item.notes || null,
+      }));
+      const fallback = await supabase.from('admin_documents').insert(baseRows).select('*');
+      data = fallback.data;
+      error = fallback.error;
+    }
+
+    if (error) {
+      return {
+        success: false,
+        insertedDocs: [],
+        deletedIds: [],
+        restoredIds: [],
+        error: error.message,
+      };
+    }
+
+    insertedDocs = ((data ?? []) as AdminDocument[]).map((doc, idx) => ({
+      applicant_side: toInsert[idx]?.applicant_side ?? 'both',
+      is_required: toInsert[idx]?.is_required ?? true,
+      template_key: toInsert[idx]?.template_key,
+      ...doc,
+    }));
+  }
+
+  if (toDeleteIds.length > 0) {
+    const { error } = await supabase
+      .from('admin_documents')
+      .delete()
+      .in('id', toDeleteIds);
+    if (!error) {
+      deletedIds.push(...toDeleteIds);
+    }
+  }
+
+  if (toRestorePendingIds.length > 0) {
+    const { error } = await supabase
+      .from('admin_documents')
+      .update({ status: 'not_started' })
+      .in('id', toRestorePendingIds);
+    if (!error) {
+      restoredIds.push(...toRestorePendingIds);
+    }
+  }
+
+  return {
+    success: true,
+    insertedDocs,
+    deletedIds,
+    restoredIds,
+  };
+}
+
+export async function uploadAdminDocumentFileRemote(
+  weddingId: string,
+  docId: string,
+  file: File,
+  previousFileUrl?: string
+): Promise<{ success: boolean; fileUrl?: string; error?: string }> {
+  const maxBytes = 5 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    return { success: false, error: 'Ukuran file maksimal 5 MB.' };
+  }
+
+  const hasValidMime = file.type ? ALLOWED_ADMIN_MIME_TYPES.has(file.type) : false;
+  const hasValidExt = ALLOWED_ADMIN_EXTENSIONS.test(file.name);
+  if (!hasValidMime && !(file.type === '' && hasValidExt)) {
+    return {
+      success: false,
+      error: 'Format file tidak didukung. Gunakan PDF, JPG, PNG, atau WEBP.',
+    };
+  }
+
+  const supabase = createClient();
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storagePath = `${weddingId}/${docId}/${Date.now()}-${safeName}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(ADMIN_STORAGE_BUCKET)
+    .upload(storagePath, file, { upsert: true, contentType: file.type || undefined });
+
+  if (uploadError) {
+    const hint = uploadError.message.toLowerCase().includes('bucket')
+      ? ' Pastikan migrasi SQL 20261129_flexible_admin_kua.sql (bucket admin-documents) sudah dijalankan di Supabase.'
+      : '';
+    return { success: false, error: `${uploadError.message}${hint}` };
+  }
+
+  const storedRef = `${ADMIN_STORAGE_PREFIX}${storagePath}`;
+  const { error: dbError } = await supabase
+    .from('admin_documents')
+    .update({ file_url: storedRef })
+    .eq('id', docId);
+
+  if (dbError) {
+    // Rollback file baru agar tidak menjadi file yatim di Storage
+    await supabase.storage.from(ADMIN_STORAGE_BUCKET).remove([storagePath]);
+    return { success: false, error: dbError.message };
+  }
+
+  // Hapus file scan lama (jika ada) setelah file baru berhasil tersimpan di DB
+  const oldPath = extractAdminStoragePath(previousFileUrl);
+  if (oldPath && oldPath !== storagePath) {
+    await supabase.storage.from(ADMIN_STORAGE_BUCKET).remove([oldPath]);
+  }
+
+  return { success: true, fileUrl: storedRef };
+}
+
+export async function getAdminDocumentSignedUrlRemote(
+  fileUrl: string
+): Promise<{ url?: string; error?: string }> {
+  if (!fileUrl.startsWith(ADMIN_STORAGE_PREFIX)) {
+    return { url: fileUrl };
+  }
+
+  const path = fileUrl.slice(ADMIN_STORAGE_PREFIX.length);
+  const supabase = createClient();
+  const { data, error } = await supabase.storage
+    .from(ADMIN_STORAGE_BUCKET)
+    .createSignedUrl(path, 300);
+
+  if (error || !data?.signedUrl) {
+    return { error: error?.message || 'Gagal membuka file arsip.' };
+  }
+  return { url: data.signedUrl };
+}
+
+export async function removeAdminDocumentFileRemote(
+  docId: string,
+  fileUrl?: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  if (fileUrl && fileUrl.startsWith(ADMIN_STORAGE_PREFIX)) {
+    const path = fileUrl.slice(ADMIN_STORAGE_PREFIX.length);
+    await supabase.storage.from(ADMIN_STORAGE_BUCKET).remove([path]);
+  }
+
+  const { error } = await supabase
+    .from('admin_documents')
+    .update({ file_url: null })
+    .eq('id', docId);
+
   return error ? { success: false, error: error.message } : { success: true };
 }
 

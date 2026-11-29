@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Header from '@/components/dashboard/Header';
 import { useDashboard } from '@/components/dashboard/DashboardContext';
+import { showWeddingToast } from '@/lib/wedding-swal';
 import { Plus, Calendar, Tag, CheckCircle2, Clock, Filter } from 'lucide-react';
 
 const STANDARD_TIMEFRAMES = [
@@ -28,16 +29,26 @@ export default function ChecklistPage() {
   const [newTaskTimeframe, setNewTaskTimeframe] = useState('H-3 Bulan');
   const [newTaskDeadline, setNewTaskDeadline] = useState('');
 
-  const handleToggleTask = (id: string) => {
-    void toggleChecklist(id);
+  const handleToggleTask = async (id: string) => {
+    const task = tasks.find((t) => t.id === id);
+    await toggleChecklist(id);
+    if (task) {
+      const willBeDone = task.status !== 'done';
+      void showWeddingToast({
+        title: willBeDone ? 'Tugas Selesai!' : 'Tugas Dibuka Kembali',
+        text: task.title,
+        icon: willBeDone ? 'success' : 'info',
+      });
+    }
   };
 
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTaskTitle.trim()) return;
+    const title = newTaskTitle.trim();
 
     await addChecklist({
-      title: newTaskTitle.trim(),
+      title,
       category: newTaskCategory,
       timeframe: newTaskTimeframe,
       status: 'todo',
@@ -48,6 +59,10 @@ export default function ChecklistPage() {
     setNewTaskTitle('');
     setNewTaskDeadline('');
     setShowAddModal(false);
+    void showWeddingToast({
+      title: 'Tugas Baru Ditambahkan',
+      text: title,
+    });
   };
 
   const filteredTasks =
