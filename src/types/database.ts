@@ -45,6 +45,13 @@ export interface Profile {
   created_at: string;
 }
 
+export interface WeddingMemberInfo {
+  user_id: string;
+  role: MemberRole;
+  full_name: string;
+  avatar_url?: string;
+}
+
 export interface Wedding {
   id: string;
   owner_id: string;
@@ -86,6 +93,7 @@ export interface ChecklistItem {
   status: ChecklistStatus;
   deadline?: string;
   assigned_to?: string;
+  budget_item_id?: string;
   notes?: string;
 }
 

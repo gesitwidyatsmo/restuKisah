@@ -16,6 +16,14 @@ function copyCookiesAndHeaders(source: NextResponse, target: NextResponse): Next
 }
 
 export async function proxy(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+
+  if (pathname === '/auth/callback') {
+    return NextResponse.next({
+      request,
+    });
+  }
+
   let response = NextResponse.next({
     request,
   });
@@ -55,13 +63,14 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname, search } = request.nextUrl;
   const isProtected = PROTECTED_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
   const isAuthOnly = AUTH_ONLY_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
+  const hasAuthError =
+    pathname === '/login' && request.nextUrl.searchParams.has('error');
 
   if (isProtected && !user) {
     const loginUrl = new URL('/login', request.url);
@@ -69,7 +78,7 @@ export async function proxy(request: NextRequest) {
     return copyCookiesAndHeaders(response, NextResponse.redirect(loginUrl));
   }
 
-  if (isAuthOnly && user) {
+  if (isAuthOnly && user && !hasAuthError) {
     const dashboardUrl = new URL('/dashboard', request.url);
     return copyCookiesAndHeaders(response, NextResponse.redirect(dashboardUrl));
   }

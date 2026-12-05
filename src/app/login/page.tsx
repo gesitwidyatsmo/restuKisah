@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import AuthCardShell from '@/components/auth/AuthCardShell';
 import LoginForm from '@/components/auth/LoginForm';
+import { getAuthSession } from '@/lib/auth/dal';
 import { sanitizeNextPath } from '@/lib/auth/validation';
 
 interface LoginPageProps {
@@ -12,6 +13,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   const rawNext = typeof params.next === 'string' ? params.next : undefined;
   const rawError = typeof params.error === 'string' ? params.error : undefined;
   const nextPath = sanitizeNextPath(rawNext, '/dashboard');
+  const session = rawError ? await getAuthSession() : null;
 
   return (
     <AuthCardShell
@@ -33,7 +35,11 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         </p>
       }
     >
-      <LoginForm nextPath={nextPath} initialError={rawError} />
+      <LoginForm
+        nextPath={nextPath}
+        initialError={rawError}
+        activeSessionEmail={session?.user.email ?? undefined}
+      />
     </AuthCardShell>
   );
 }

@@ -178,9 +178,14 @@ const AUTH_ERROR_RULES: Array<{
     text: 'Pendaftaran melalui email saat ini sedang dinonaktifkan.',
   },
   {
+    codes: ['pkce_code_verifier_not_found', 'bad_code_verifier'],
+    patterns: [/code verifier/, /both auth code and code verifier/],
+    text: 'Tautan verifikasi tidak cocok dengan sesi browser ini (dibuka di browser/perangkat berbeda atau cookie berubah). Silakan minta kirim ulang email verifikasi di browser yang sama, atau masuk jika akun sudah aktif.',
+  },
+  {
     codes: ['otp_expired', 'session_expired'],
-    patterns: [/auth session missing/, /expired/],
-    text: 'Sesi verifikasi sudah kedaluwarsa. Silakan ajukan tautan baru.',
+    patterns: [/auth session missing/, /email link is invalid/, /expired/],
+    text: 'Tautan atau sesi verifikasi sudah kedaluwarsa atau pernah dipakai. Silakan ajukan tautan baru.',
   },
   {
     patterns: [/network/, /fetch/],

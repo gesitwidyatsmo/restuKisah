@@ -26,9 +26,16 @@ async function resolveOriginFromRequest(): Promise<string> {
   const headerList = await headers();
   const originHeader = headerList.get('origin');
   const host = headerList.get('x-forwarded-host') || headerList.get('host');
-  const proto = headerList.get('x-forwarded-proto') || 'http';
+  const proto =
+    headerList.get('x-forwarded-proto') ||
+    (host && (host.startsWith('localhost') || host.startsWith('127.0.0.1'))
+      ? 'http'
+      : 'https');
   const inferred = originHeader || (host ? `${proto}://${host}` : undefined);
-  return getSiteOrigin(inferred);
+  if (inferred && /^https?:\/\//i.test(inferred)) {
+    return inferred.replace(/\/+$/, '');
+  }
+  return getSiteOrigin();
 }
 
 export async function loginAction(

@@ -10,16 +10,24 @@ import {
   AdminRegionProfile,
   ChecklistItem,
   BudgetItem,
+  BudgetCategory,
   PaymentMilestone,
   Guest,
   RundownItem,
   Wish,
   Rsvp,
+  MemberRole,
+  WeddingMemberInfo,
 } from '@/types/database';
 import {
   sortAdminDocuments,
   type PresetDocumentSpec,
 } from '@/lib/admin-kua-presets';
+import {
+  normalizeWeddingMembers,
+  sortChecklistItems,
+  type RawWeddingMemberRow,
+} from '@/lib/checklist-presets';
 import {
   mockWedding,
   mockAdminDocuments,
@@ -38,6 +46,7 @@ export interface WeddingFullData {
   guests: Guest[];
   rundown: RundownItem[];
   wishes: Wish[];
+  members?: WeddingMemberInfo[];
 }
 
 export interface WeddingOverviewStats {
@@ -227,6 +236,8 @@ export async function fetchWeddingFullDataFromSupabase(
     { data: guests },
     { data: rundowns },
     { data: wishes },
+    { data: memberRows },
+    { data: ownerProfile },
   ] = await Promise.all([
     supabase
       .from('admin_documents')
@@ -258,6 +269,15 @@ export async function fetchWeddingFullDataFromSupabase(
       .select('*')
       .eq('wedding_id', weddingId)
       .order('created_at', { ascending: false }),
+    supabase
+      .from('wedding_members')
+      .select('user_id, role, profile:profiles(id, full_name, avatar_url)')
+      .eq('wedding_id', weddingId),
+    supabase
+      .from('profiles')
+      .select('id, full_name, avatar_url')
+      .eq('id', (wedding as Wedding).owner_id)
+      .maybeSingle(),
   ]);
 
   const normalizedBudgets: BudgetItem[] = ((budgets ?? []) as Array<
@@ -288,17 +308,23 @@ export async function fetchWeddingFullDataFromSupabase(
       target_budget: Number((wedding as Wedding).target_budget ?? 0),
     },
     adminDocuments: sortAdminDocuments((docs ?? []) as AdminDocument[]),
-    checklists: (checklists ?? []) as ChecklistItem[],
+    checklists: sortChecklistItems((checklists ?? []) as ChecklistItem[]),
     budgetItems: normalizedBudgets,
     guests: normalizedGuests,
     rundown: (rundowns ?? []) as RundownItem[],
     wishes: (wishes ?? []) as Wish[],
+    members: normalizeWeddingMembers(
+      (memberRows ?? []) as RawWeddingMemberRow[],
+      ownerProfile as { id: string; full_name?: string | null; avatar_url?: string | null } | null
+    ),
   };
 }
 
 const ADMIN_PROFILE_LOCAL_PREFIX = 'restukisah_admin_profile_';
 const ADMIN_STORAGE_BUCKET = 'admin-documents';
 const ADMIN_STORAGE_PREFIX = `storage:${ADMIN_STORAGE_BUCKET}/`;
+const BUDGET_RECEIPT_BUCKET = 'budget-receipts';
+const BUDGET_RECEIPT_PREFIX = `storage:${BUDGET_RECEIPT_BUCKET}/`;
 const ALLOWED_ADMIN_MIME_TYPES = new Set([
   'application/pdf',
   'image/jpeg',
@@ -306,6 +332,74 @@ const ALLOWED_ADMIN_MIME_TYPES = new Set([
   'image/webp',
 ]);
 const ALLOWED_ADMIN_EXTENSIONS = /\.(pdf|jpe?g|png|webp)$/i;
+
+function extractBucketPath(fileUrl: string | undefined | null, prefix: string): string | null {
+  if (!fileUrl || !fileUrl.startsWith(prefix)) return null;
+  const path = fileUrl.slice(prefix.length);
+  return path || null;
+}
+
+async function uploadPrivateBucketFile(
+  bucket: string,
+  prefix: string,
+  folderPath: string,
+  file: File,
+  migrationHint: string
+): Promise<{ success: boolean; storedRef?: string; storagePath?: string; error?: string }> {
+  const maxBytes = 5 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    return { success: false, error: 'Ukuran file maksimal 5 MB.' };
+  }
+
+  const hasValidMime = file.type ? ALLOWED_ADMIN_MIME_TYPES.has(file.type) : false;
+  const hasValidExt = ALLOWED_ADMIN_EXTENSIONS.test(file.name);
+  if (!hasValidMime && !(file.type === '' && hasValidExt)) {
+    return {
+      success: false,
+      error: 'Format file tidak didukung. Gunakan PDF, JPG, PNG, atau WEBP.',
+    };
+  }
+
+  const supabase = createClient();
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storagePath = `${folderPath}/${Date.now()}-${safeName}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(bucket)
+    .upload(storagePath, file, { upsert: true, contentType: file.type || undefined });
+
+  if (uploadError) {
+    const hint = uploadError.message.toLowerCase().includes('bucket')
+      ? ` ${migrationHint}`
+      : '';
+    return { success: false, error: `${uploadError.message}${hint}` };
+  }
+
+  return {
+    success: true,
+    storedRef: `${prefix}${storagePath}`,
+    storagePath,
+  };
+}
+
+async function getPrivateBucketSignedUrl(
+  bucket: string,
+  prefix: string,
+  fileUrl: string
+): Promise<{ url?: string; error?: string }> {
+  if (!fileUrl.startsWith(prefix)) {
+    return { url: fileUrl };
+  }
+
+  const path = fileUrl.slice(prefix.length);
+  const supabase = createClient();
+  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 300);
+
+  if (error || !data?.signedUrl) {
+    return { error: error?.message || 'Gagal membuka file arsip.' };
+  }
+  return { url: data.signedUrl };
+}
 
 function isMissingColumnError(message?: string): boolean {
   if (!message) return false;
@@ -674,73 +768,40 @@ export async function uploadAdminDocumentFileRemote(
   file: File,
   previousFileUrl?: string
 ): Promise<{ success: boolean; fileUrl?: string; error?: string }> {
-  const maxBytes = 5 * 1024 * 1024;
-  if (file.size > maxBytes) {
-    return { success: false, error: 'Ukuran file maksimal 5 MB.' };
-  }
-
-  const hasValidMime = file.type ? ALLOWED_ADMIN_MIME_TYPES.has(file.type) : false;
-  const hasValidExt = ALLOWED_ADMIN_EXTENSIONS.test(file.name);
-  if (!hasValidMime && !(file.type === '' && hasValidExt)) {
-    return {
-      success: false,
-      error: 'Format file tidak didukung. Gunakan PDF, JPG, PNG, atau WEBP.',
-    };
+  const uploadRes = await uploadPrivateBucketFile(
+    ADMIN_STORAGE_BUCKET,
+    ADMIN_STORAGE_PREFIX,
+    `${weddingId}/${docId}`,
+    file,
+    'Pastikan migrasi SQL 20261129_flexible_admin_kua.sql (bucket admin-documents) sudah dijalankan di Supabase.'
+  );
+  if (!uploadRes.success || !uploadRes.storedRef || !uploadRes.storagePath) {
+    return { success: false, error: uploadRes.error };
   }
 
   const supabase = createClient();
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const storagePath = `${weddingId}/${docId}/${Date.now()}-${safeName}`;
-
-  const { error: uploadError } = await supabase.storage
-    .from(ADMIN_STORAGE_BUCKET)
-    .upload(storagePath, file, { upsert: true, contentType: file.type || undefined });
-
-  if (uploadError) {
-    const hint = uploadError.message.toLowerCase().includes('bucket')
-      ? ' Pastikan migrasi SQL 20261129_flexible_admin_kua.sql (bucket admin-documents) sudah dijalankan di Supabase.'
-      : '';
-    return { success: false, error: `${uploadError.message}${hint}` };
-  }
-
-  const storedRef = `${ADMIN_STORAGE_PREFIX}${storagePath}`;
   const { error: dbError } = await supabase
     .from('admin_documents')
-    .update({ file_url: storedRef })
+    .update({ file_url: uploadRes.storedRef })
     .eq('id', docId);
 
   if (dbError) {
-    // Rollback file baru agar tidak menjadi file yatim di Storage
-    await supabase.storage.from(ADMIN_STORAGE_BUCKET).remove([storagePath]);
+    await supabase.storage.from(ADMIN_STORAGE_BUCKET).remove([uploadRes.storagePath]);
     return { success: false, error: dbError.message };
   }
 
-  // Hapus file scan lama (jika ada) setelah file baru berhasil tersimpan di DB
   const oldPath = extractAdminStoragePath(previousFileUrl);
-  if (oldPath && oldPath !== storagePath) {
+  if (oldPath && oldPath !== uploadRes.storagePath) {
     await supabase.storage.from(ADMIN_STORAGE_BUCKET).remove([oldPath]);
   }
 
-  return { success: true, fileUrl: storedRef };
+  return { success: true, fileUrl: uploadRes.storedRef };
 }
 
 export async function getAdminDocumentSignedUrlRemote(
   fileUrl: string
 ): Promise<{ url?: string; error?: string }> {
-  if (!fileUrl.startsWith(ADMIN_STORAGE_PREFIX)) {
-    return { url: fileUrl };
-  }
-
-  const path = fileUrl.slice(ADMIN_STORAGE_PREFIX.length);
-  const supabase = createClient();
-  const { data, error } = await supabase.storage
-    .from(ADMIN_STORAGE_BUCKET)
-    .createSignedUrl(path, 300);
-
-  if (error || !data?.signedUrl) {
-    return { error: error?.message || 'Gagal membuka file arsip.' };
-  }
-  return { url: data.signedUrl };
+  return getPrivateBucketSignedUrl(ADMIN_STORAGE_BUCKET, ADMIN_STORAGE_PREFIX, fileUrl);
 }
 
 export async function removeAdminDocumentFileRemote(
@@ -761,6 +822,17 @@ export async function removeAdminDocumentFileRemote(
   return error ? { success: false, error: error.message } : { success: true };
 }
 
+export interface ChecklistUpdateInput {
+  title?: string;
+  category?: string;
+  timeframe?: string;
+  status?: ChecklistItem['status'];
+  deadline?: string | null;
+  assigned_to?: string | null;
+  budget_item_id?: string | null;
+  notes?: string | null;
+}
+
 export async function toggleChecklistRemote(
   itemId: string,
   nextStatus: ChecklistItem['status']
@@ -778,24 +850,636 @@ export async function addChecklistRemote(
   item: Omit<ChecklistItem, 'id' | 'wedding_id'>
 ): Promise<{ success: boolean; item?: ChecklistItem; error?: string }> {
   const supabase = createClient();
-  const { data, error } = await supabase
+  const basePayload = {
+    wedding_id: weddingId,
+    title: item.title.trim(),
+    category: item.category.trim(),
+    timeframe: item.timeframe.trim(),
+    status: item.status,
+    deadline: item.deadline || null,
+    assigned_to: item.assigned_to || null,
+    notes: item.notes?.trim() || null,
+  };
+
+  let { data, error } = await supabase
     .from('checklist_items')
     .insert({
-      wedding_id: weddingId,
-      title: item.title,
-      category: item.category,
-      timeframe: item.timeframe,
-      status: item.status,
-      deadline: item.deadline || null,
-      notes: item.notes || null,
+      ...basePayload,
+      budget_item_id: item.budget_item_id || null,
     })
     .select('*')
     .single();
+
+  if (error && isMissingColumnError(error.message)) {
+    if (item.budget_item_id) {
+      return {
+        success: false,
+        error:
+          'Sinkronisasi anggaran ke checklist membutuhkan migrasi SQL terbaru (20261130_full_dashboard_enhancements.sql) di Supabase.',
+      };
+    }
+    const fallback = await supabase
+      .from('checklist_items')
+      .insert(basePayload)
+      .select('*')
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error || !data) {
     return { success: false, error: error?.message || 'Gagal menambah tugas.' };
   }
   return { success: true, item: data as ChecklistItem };
+}
+
+export async function addChecklistBatchRemote(
+  weddingId: string,
+  items: Array<Omit<ChecklistItem, 'id' | 'wedding_id'>>
+): Promise<{ success: boolean; items: ChecklistItem[]; error?: string }> {
+  if (items.length === 0) {
+    return { success: true, items: [] };
+  }
+
+  const supabase = createClient();
+  const rows = items.map((item) => ({
+    wedding_id: weddingId,
+    title: item.title.trim(),
+    category: item.category.trim(),
+    timeframe: item.timeframe.trim(),
+    status: item.status,
+    deadline: item.deadline || null,
+    assigned_to: item.assigned_to || null,
+    notes: item.notes?.trim() || null,
+  }));
+
+  const { data, error } = await supabase
+    .from('checklist_items')
+    .insert(rows)
+    .select('*');
+
+  if (error || !data) {
+    return {
+      success: false,
+      items: [],
+      error: error?.message || 'Gagal menambahkan paket tugas checklist.',
+    };
+  }
+  return { success: true, items: data as ChecklistItem[] };
+}
+
+export async function updateChecklistRemote(
+  itemId: string,
+  patch: ChecklistUpdateInput
+): Promise<{ success: boolean; item?: ChecklistItem; error?: string }> {
+  const supabase = createClient();
+  const cleanPatch: Record<string, unknown> = {};
+  if (patch.title !== undefined) cleanPatch.title = patch.title.trim();
+  if (patch.category !== undefined) cleanPatch.category = patch.category.trim();
+  if (patch.timeframe !== undefined) cleanPatch.timeframe = patch.timeframe.trim();
+  if (patch.status !== undefined) cleanPatch.status = patch.status;
+  if (patch.deadline !== undefined) cleanPatch.deadline = patch.deadline || null;
+  if (patch.assigned_to !== undefined) cleanPatch.assigned_to = patch.assigned_to || null;
+  if (patch.budget_item_id !== undefined)
+    cleanPatch.budget_item_id = patch.budget_item_id || null;
+  if (patch.notes !== undefined) cleanPatch.notes = patch.notes?.trim() || null;
+
+  let { data, error } = await supabase
+    .from('checklist_items')
+    .update(cleanPatch)
+    .eq('id', itemId)
+    .select('*')
+    .single();
+
+  if (error && isMissingColumnError(error.message)) {
+    if (patch.budget_item_id) {
+      return {
+        success: false,
+        error:
+          'Sinkronisasi anggaran ke checklist membutuhkan migrasi SQL terbaru (20261130_full_dashboard_enhancements.sql) di Supabase.',
+      };
+    }
+    const baseOnly = { ...cleanPatch };
+    delete baseOnly.budget_item_id;
+    const fallback = await supabase
+      .from('checklist_items')
+      .update(baseOnly)
+      .eq('id', itemId)
+      .select('*')
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error || !data) {
+    return { success: false, error: error?.message || 'Gagal memperbarui tugas checklist.' };
+  }
+  return { success: true, item: data as ChecklistItem };
+}
+
+export async function deleteChecklistRemote(
+  itemId: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from('checklist_items')
+    .delete()
+    .eq('id', itemId);
+  return error ? { success: false, error: error.message } : { success: true };
+}
+
+export async function bulkUpdateChecklistRemote(
+  itemIds: string[],
+  patch: Pick<ChecklistUpdateInput, 'status' | 'assigned_to'>
+): Promise<{ success: boolean; error?: string }> {
+  if (itemIds.length === 0) return { success: true };
+  const supabase = createClient();
+  const cleanPatch: Record<string, unknown> = {};
+  if (patch.status !== undefined) cleanPatch.status = patch.status;
+  if (patch.assigned_to !== undefined) cleanPatch.assigned_to = patch.assigned_to || null;
+
+  const { error } = await supabase
+    .from('checklist_items')
+    .update(cleanPatch)
+    .in('id', itemIds);
+  return error ? { success: false, error: error.message } : { success: true };
+}
+
+export async function bulkDeleteChecklistRemote(
+  itemIds: string[]
+): Promise<{ success: boolean; error?: string }> {
+  if (itemIds.length === 0) return { success: true };
+  const supabase = createClient();
+  const { error } = await supabase
+    .from('checklist_items')
+    .delete()
+    .in('id', itemIds);
+  return error ? { success: false, error: error.message } : { success: true };
+}
+
+export async function bulkSetChecklistDeadlinesRemote(
+  updates: Array<{ id: string; deadline: string }>
+): Promise<{ success: boolean; error?: string }> {
+  if (updates.length === 0) return { success: true };
+  const supabase = createClient();
+  const results = await Promise.all(
+    updates.map((u) =>
+      supabase
+        .from('checklist_items')
+        .update({ deadline: u.deadline })
+        .eq('id', u.id)
+    )
+  );
+  const failed = results.find((r) => r.error);
+  if (failed?.error) {
+    return { success: false, error: failed.error.message };
+  }
+  return { success: true };
+}
+
+// ==============================================================================
+// TEAM MEMBERS MANAGEMENT (WEDDING_MEMBERS)
+// ==============================================================================
+
+export async function inviteWeddingMemberRemote(
+  weddingId: string,
+  email: string,
+  role: MemberRole
+): Promise<{ success: boolean; member?: WeddingMemberInfo; error?: string }> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('invite_wedding_member_by_email', {
+    p_wedding_id: weddingId,
+    p_email: email.trim(),
+    p_role: role,
+  });
+
+  if (error || !data) {
+    const msg = error?.message ?? 'Gagal mengundang anggota tim.';
+    if (isMissingFunctionError(msg, error?.code)) {
+      return {
+        success: false,
+        error:
+          'Fitur undang anggota membutuhkan migrasi SQL terbaru (20261130_full_dashboard_enhancements.sql) di Supabase.',
+      };
+    }
+    return { success: false, error: msg };
+  }
+
+  const row = data as {
+    user_id: string;
+    role: MemberRole;
+    full_name: string;
+    avatar_url?: string | null;
+  };
+  return {
+    success: true,
+    member: {
+      user_id: row.user_id,
+      role: row.role,
+      full_name: row.full_name,
+      avatar_url: row.avatar_url ?? undefined,
+    },
+  };
+}
+
+export async function updateWeddingMemberRoleRemote(
+  weddingId: string,
+  userId: string,
+  role: MemberRole
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from('wedding_members')
+    .update({ role })
+    .eq('wedding_id', weddingId)
+    .eq('user_id', userId);
+  return error ? { success: false, error: error.message } : { success: true };
+}
+
+export async function removeWeddingMemberRemote(
+  weddingId: string,
+  userId: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from('wedding_members')
+    .delete()
+    .eq('wedding_id', weddingId)
+    .eq('user_id', userId);
+  return error ? { success: false, error: error.message } : { success: true };
+}
+
+// ==============================================================================
+// BUDGET & PAYMENT MILESTONES CRUD + RECEIPT VAULT
+// ==============================================================================
+
+export interface BudgetItemInput {
+  category: BudgetCategory;
+  item_name: string;
+  vendor_name?: string;
+  estimated_cost: number;
+  actual_cost: number;
+  notes?: string;
+}
+
+export interface PaymentMilestoneInput {
+  milestone_title: string;
+  amount: number;
+  due_date?: string;
+  is_paid?: boolean;
+  paid_date?: string;
+}
+
+export async function updateWeddingTargetBudgetRemote(
+  weddingId: string,
+  targetBudget: number
+): Promise<{ success: boolean; targetBudget?: number; error?: string }> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('set_wedding_target_budget', {
+    p_wedding_id: weddingId,
+    p_target_budget: targetBudget,
+  });
+
+  if (!error) {
+    return { success: true, targetBudget: Number(data ?? targetBudget) };
+  }
+
+  if (isMissingFunctionError(error.message, error.code)) {
+    const { data: updated, error: updateErr } = await supabase
+      .from('weddings')
+      .update({ target_budget: targetBudget })
+      .eq('id', weddingId)
+      .select('target_budget')
+      .maybeSingle();
+
+    if (updateErr || !updated) {
+      return {
+        success: false,
+        error:
+          updateErr?.message ||
+          'Gagal memperbarui target plafon anggaran. Jalankan migrasi SQL terbaru di Supabase.',
+      };
+    }
+    return { success: true, targetBudget: Number(updated.target_budget ?? targetBudget) };
+  }
+
+  return { success: false, error: error.message };
+}
+
+export async function addBudgetItemRemote(
+  weddingId: string,
+  input: BudgetItemInput
+): Promise<{ success: boolean; item?: BudgetItem; error?: string }> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from('budget_items')
+    .insert({
+      wedding_id: weddingId,
+      category: input.category,
+      item_name: input.item_name.trim(),
+      vendor_name: input.vendor_name?.trim() || null,
+      estimated_cost: Number(input.estimated_cost || 0),
+      actual_cost: Number(input.actual_cost || 0),
+      notes: input.notes?.trim() || null,
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { success: false, error: error?.message || 'Gagal menambah pos anggaran.' };
+  }
+  return {
+    success: true,
+    item: {
+      ...(data as BudgetItem),
+      estimated_cost: Number(data.estimated_cost ?? 0),
+      actual_cost: Number(data.actual_cost ?? 0),
+      milestones: [],
+    },
+  };
+}
+
+export async function updateBudgetItemRemote(
+  itemId: string,
+  patch: Partial<BudgetItemInput>
+): Promise<{ success: boolean; item?: Omit<BudgetItem, 'milestones'>; error?: string }> {
+  const supabase = createClient();
+  const cleanPatch: Record<string, unknown> = {};
+  if (patch.category !== undefined) cleanPatch.category = patch.category;
+  if (patch.item_name !== undefined) cleanPatch.item_name = patch.item_name.trim();
+  if (patch.vendor_name !== undefined) cleanPatch.vendor_name = patch.vendor_name?.trim() || null;
+  if (patch.estimated_cost !== undefined)
+    cleanPatch.estimated_cost = Number(patch.estimated_cost || 0);
+  if (patch.actual_cost !== undefined)
+    cleanPatch.actual_cost = Number(patch.actual_cost || 0);
+  if (patch.notes !== undefined) cleanPatch.notes = patch.notes?.trim() || null;
+
+  const { data, error } = await supabase
+    .from('budget_items')
+    .update(cleanPatch)
+    .eq('id', itemId)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { success: false, error: error?.message || 'Gagal memperbarui pos anggaran.' };
+  }
+  return {
+    success: true,
+    item: {
+      ...(data as BudgetItem),
+      estimated_cost: Number(data.estimated_cost ?? 0),
+      actual_cost: Number(data.actual_cost ?? 0),
+    },
+  };
+}
+
+export async function deleteBudgetItemRemote(
+  itemId: string,
+  receiptUrls: string[] = []
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const { error } = await supabase.from('budget_items').delete().eq('id', itemId);
+  if (error) {
+    return { success: false, error: error.message };
+  }
+
+  const paths = receiptUrls
+    .map((url) => extractBucketPath(url, BUDGET_RECEIPT_PREFIX))
+    .filter((p): p is string => Boolean(p));
+  if (paths.length > 0) {
+    await supabase.storage.from(BUDGET_RECEIPT_BUCKET).remove(paths);
+  }
+  return { success: true };
+}
+
+export async function addPaymentMilestoneRemote(
+  budgetItemId: string,
+  input: PaymentMilestoneInput
+): Promise<{ success: boolean; milestone?: PaymentMilestone; error?: string }> {
+  const supabase = createClient();
+  const isPaid = Boolean(input.is_paid);
+  const { data, error } = await supabase
+    .from('payment_milestones')
+    .insert({
+      budget_item_id: budgetItemId,
+      milestone_title: input.milestone_title.trim(),
+      amount: Number(input.amount || 0),
+      due_date: input.due_date || null,
+      is_paid: isPaid,
+      paid_date: isPaid ? input.paid_date || new Date().toISOString().split('T')[0] : null,
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { success: false, error: error?.message || 'Gagal menambah termin pembayaran.' };
+  }
+  return {
+    success: true,
+    milestone: {
+      ...(data as PaymentMilestone),
+      amount: Number(data.amount ?? 0),
+    },
+  };
+}
+
+export async function updatePaymentMilestoneRemote(
+  milestoneId: string,
+  patch: Partial<PaymentMilestoneInput>
+): Promise<{ success: boolean; milestone?: PaymentMilestone; error?: string }> {
+  const supabase = createClient();
+  const cleanPatch: Record<string, unknown> = {};
+  if (patch.milestone_title !== undefined)
+    cleanPatch.milestone_title = patch.milestone_title.trim();
+  if (patch.amount !== undefined) cleanPatch.amount = Number(patch.amount || 0);
+  if (patch.due_date !== undefined) cleanPatch.due_date = patch.due_date || null;
+  if (patch.is_paid !== undefined) {
+    cleanPatch.is_paid = patch.is_paid;
+    cleanPatch.paid_date = patch.is_paid
+      ? patch.paid_date || new Date().toISOString().split('T')[0]
+      : null;
+  } else if (patch.paid_date !== undefined) {
+    cleanPatch.paid_date = patch.paid_date || null;
+  }
+
+  const { data, error } = await supabase
+    .from('payment_milestones')
+    .update(cleanPatch)
+    .eq('id', milestoneId)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { success: false, error: error?.message || 'Gagal memperbarui termin pembayaran.' };
+  }
+  return {
+    success: true,
+    milestone: {
+      ...(data as PaymentMilestone),
+      amount: Number(data.amount ?? 0),
+    },
+  };
+}
+
+export async function deletePaymentMilestoneRemote(
+  milestoneId: string,
+  receiptUrl?: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from('payment_milestones')
+    .delete()
+    .eq('id', milestoneId);
+  if (error) {
+    return { success: false, error: error.message };
+  }
+
+  const path = extractBucketPath(receiptUrl, BUDGET_RECEIPT_PREFIX);
+  if (path) {
+    await supabase.storage.from(BUDGET_RECEIPT_BUCKET).remove([path]);
+  }
+  return { success: true };
+}
+
+export async function uploadMilestoneReceiptRemote(
+  weddingId: string,
+  milestoneId: string,
+  file: File,
+  previousReceiptUrl?: string
+): Promise<{ success: boolean; receiptUrl?: string; error?: string }> {
+  const uploadRes = await uploadPrivateBucketFile(
+    BUDGET_RECEIPT_BUCKET,
+    BUDGET_RECEIPT_PREFIX,
+    `${weddingId}/${milestoneId}`,
+    file,
+    'Pastikan migrasi SQL 20261130_full_dashboard_enhancements.sql (bucket budget-receipts) sudah dijalankan di Supabase.'
+  );
+  if (!uploadRes.success || !uploadRes.storedRef || !uploadRes.storagePath) {
+    return { success: false, error: uploadRes.error };
+  }
+
+  const supabase = createClient();
+  const { error: dbError } = await supabase
+    .from('payment_milestones')
+    .update({ receipt_url: uploadRes.storedRef })
+    .eq('id', milestoneId);
+
+  if (dbError) {
+    await supabase.storage.from(BUDGET_RECEIPT_BUCKET).remove([uploadRes.storagePath]);
+    return { success: false, error: dbError.message };
+  }
+
+  const oldPath = extractBucketPath(previousReceiptUrl, BUDGET_RECEIPT_PREFIX);
+  if (oldPath && oldPath !== uploadRes.storagePath) {
+    await supabase.storage.from(BUDGET_RECEIPT_BUCKET).remove([oldPath]);
+  }
+
+  return { success: true, receiptUrl: uploadRes.storedRef };
+}
+
+export async function getMilestoneReceiptSignedUrlRemote(
+  receiptUrl: string
+): Promise<{ url?: string; error?: string }> {
+  return getPrivateBucketSignedUrl(BUDGET_RECEIPT_BUCKET, BUDGET_RECEIPT_PREFIX, receiptUrl);
+}
+
+export async function removeMilestoneReceiptRemote(
+  milestoneId: string,
+  receiptUrl?: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const path = extractBucketPath(receiptUrl, BUDGET_RECEIPT_PREFIX);
+  if (path) {
+    await supabase.storage.from(BUDGET_RECEIPT_BUCKET).remove([path]);
+  }
+
+  const { error } = await supabase
+    .from('payment_milestones')
+    .update({ receipt_url: null })
+    .eq('id', milestoneId);
+
+  return error ? { success: false, error: error.message } : { success: true };
+}
+
+// ==============================================================================
+// RUNDOWN HARI-H CRUD
+// ==============================================================================
+
+export interface RundownItemInput {
+  time_start: string;
+  time_end: string;
+  activity_title: string;
+  location?: string;
+  pic_name?: string;
+  pic_contact?: string;
+  notes?: string;
+  order_index?: number;
+}
+
+export async function addRundownItemRemote(
+  weddingId: string,
+  input: RundownItemInput
+): Promise<{ success: boolean; item?: RundownItem; error?: string }> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from('rundown_items')
+    .insert({
+      wedding_id: weddingId,
+      time_start: input.time_start,
+      time_end: input.time_end,
+      activity_title: input.activity_title.trim(),
+      location: input.location?.trim() || null,
+      pic_name: input.pic_name?.trim() || null,
+      pic_contact: input.pic_contact?.trim() || null,
+      notes: input.notes?.trim() || null,
+      order_index: input.order_index ?? 0,
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { success: false, error: error?.message || 'Gagal menambah jadwal rundown.' };
+  }
+  return { success: true, item: data as RundownItem };
+}
+
+export async function updateRundownItemRemote(
+  itemId: string,
+  patch: Partial<RundownItemInput>
+): Promise<{ success: boolean; item?: RundownItem; error?: string }> {
+  const supabase = createClient();
+  const cleanPatch: Record<string, unknown> = {};
+  if (patch.time_start !== undefined) cleanPatch.time_start = patch.time_start;
+  if (patch.time_end !== undefined) cleanPatch.time_end = patch.time_end;
+  if (patch.activity_title !== undefined)
+    cleanPatch.activity_title = patch.activity_title.trim();
+  if (patch.location !== undefined) cleanPatch.location = patch.location?.trim() || null;
+  if (patch.pic_name !== undefined) cleanPatch.pic_name = patch.pic_name?.trim() || null;
+  if (patch.pic_contact !== undefined)
+    cleanPatch.pic_contact = patch.pic_contact?.trim() || null;
+  if (patch.notes !== undefined) cleanPatch.notes = patch.notes?.trim() || null;
+  if (patch.order_index !== undefined) cleanPatch.order_index = patch.order_index;
+
+  const { data, error } = await supabase
+    .from('rundown_items')
+    .update(cleanPatch)
+    .eq('id', itemId)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    return { success: false, error: error?.message || 'Gagal memperbarui jadwal rundown.' };
+  }
+  return { success: true, item: data as RundownItem };
+}
+
+export async function deleteRundownItemRemote(
+  itemId: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = createClient();
+  const { error } = await supabase.from('rundown_items').delete().eq('id', itemId);
+  return error ? { success: false, error: error.message } : { success: true };
 }
 
 export async function toggleMilestoneRemote(

@@ -1,6 +1,7 @@
 'use client';
 
 import Sidebar from './Sidebar';
+import { TeamMembersModal } from './TeamMembersModal';
 import { DashboardProvider, useDashboard } from './DashboardContext';
 import type { WeddingFullData } from '@/lib/wedding-data-service';
 import type { WeddingMembershipItem } from '@/lib/auth/dal';
@@ -28,6 +29,7 @@ function InnerDashboardLayout({ children }: { children: React.ReactNode }) {
         )}
         <main className="flex-1 pb-16 print:pb-0">{children}</main>
       </div>
+      <TeamMembersModal />
     </div>
   );
 }

@@ -9,7 +9,13 @@ import {
   getKuaRecommendedDeadline,
   getWeddingCountdownParts,
 } from '@/lib/wedding-data-service';
+import {
+  CHECKLIST_STATUS_META,
+  getChecklistDeadlineInfo,
+  getPriorityPendingTasks,
+} from '@/lib/checklist-presets';
 import { getClientActionOrigin } from '@/lib/auth/validation';
+import { showWeddingToast } from '@/lib/wedding-swal';
 import {
   Calendar,
   FileText,
@@ -27,8 +33,15 @@ import {
 
 export default function DashboardOverviewPage() {
   const [copied, setCopied] = useState(false);
-  const { wedding, adminRegionProfile, checklists, budgetItems, stats, toggleChecklist } =
-    useDashboard();
+  const {
+    wedding,
+    adminRegionProfile,
+    checklists,
+    budgetItems,
+    stats,
+    canEditPlanning,
+    toggleChecklist,
+  } = useDashboard();
   const isCapil = adminRegionProfile.marriage_type === 'disdukcapil';
   const isDki = adminRegionProfile.region_mode === 'dki_ptsp';
   const [countdown, setCountdown] = useState(() =>
@@ -53,6 +66,7 @@ export default function DashboardOverviewPage() {
 
   const formattedDate = formatWeddingDateIndo(wedding.wedding_date, 'long');
   const kuaDeadline = getKuaRecommendedDeadline(wedding.wedding_date);
+  const priorityTasks = getPriorityPendingTasks(checklists, 3);
 
   const handleCopyLink = () => {
     const origin = getClientActionOrigin();
@@ -295,45 +309,64 @@ export default function DashboardOverviewPage() {
                   <div className="p-4 rounded-xl border-2 border-dashed border-stone-300 text-center text-xs text-stone-500">
                     Belum ada tugas checklist. Tambahkan tugas pertama Anda.
                   </div>
+                ) : priorityTasks.length === 0 ? (
+                  <div className="p-4 rounded-xl border-2 border-[#1C1917] bg-emerald-50 text-center text-xs font-bold text-emerald-900">
+                    ✓ Semua {checklists.length} tugas checklist persiapan telah selesai!
+                  </div>
                 ) : (
-                  checklists.slice(0, 3).map((task) => (
-                    <div
-                      key={task.id}
-                      className="p-3 rounded-xl border-2 border-[#1C1917] bg-[#FAF8F5] flex items-start justify-between gap-2.5 shadow-hard-sm cursor-pointer hover:bg-stone-50 transition-colors"
-                      onClick={() => void toggleChecklist(task.id)}
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={task.status === 'done'}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={() => void toggleChecklist(task.id)}
-                          className="mt-1 w-4 h-4 rounded border-2 border-[#1C1917] text-rose-500 focus:ring-0 cursor-pointer shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div
-                            className={`font-bold text-xs sm:text-sm text-[#1C1917] truncate ${
-                              task.status === 'done' ? 'line-through text-stone-400' : ''
-                            }`}
-                          >
-                            {task.title}
-                          </div>
-                          <div className="text-[10px] sm:text-[11px] text-stone-500 mt-0.5 truncate">
-                            {task.category} • {task.deadline || task.timeframe}
+                  priorityTasks.map((task) => {
+                    const deadlineInfo = getChecklistDeadlineInfo(task.deadline, task.status);
+                    const statusMeta =
+                      CHECKLIST_STATUS_META[task.status] ?? CHECKLIST_STATUS_META.todo;
+
+                    return (
+                      <div
+                        key={task.id}
+                        className="p-3 rounded-xl border-2 border-[#1C1917] bg-[#FAF8F5] flex items-start justify-between gap-2.5 shadow-hard-sm hover:bg-stone-50 transition-colors"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={false}
+                            disabled={!canEditPlanning}
+                            aria-label={`Tandai "${task.title}" selesai`}
+                            onChange={() => {
+                              void toggleChecklist(task.id, 'done').then((ok) => {
+                                if (ok) {
+                                  void showWeddingToast({
+                                    title: 'Tugas Selesai!',
+                                    text: task.title,
+                                  });
+                                }
+                              });
+                            }}
+                            className="mt-1 w-4 h-4 rounded border-2 border-[#1C1917] accent-emerald-600 focus:ring-0 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-bold text-xs sm:text-sm text-[#1C1917] truncate">
+                              {task.title}
+                            </div>
+                            <div className="text-[10px] sm:text-[11px] text-stone-500 mt-0.5 truncate">
+                              {task.category} •{' '}
+                              {deadlineInfo
+                                ? `Batas ${deadlineInfo.formattedShort}`
+                                : task.timeframe}
+                              {deadlineInfo?.isOverdue ? ' (Terlewat)' : ''}
+                            </div>
                           </div>
                         </div>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#1C1917] shrink-0 ${
+                            deadlineInfo?.isOverdue
+                              ? 'bg-rose-200 text-rose-950'
+                              : statusMeta.badgeClass
+                          }`}
+                        >
+                          {deadlineInfo?.isOverdue ? 'Terlewat' : statusMeta.shortLabel}
+                        </span>
                       </div>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#1C1917] shrink-0 ${
-                          task.status === 'done'
-                            ? 'bg-emerald-200 text-emerald-900'
-                            : 'bg-amber-200 text-amber-900'
-                        }`}
-                      >
-                        {task.status === 'done' ? 'Selesai' : 'Proses'}
-                      </span>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
 
                 <div className="p-3 rounded-xl border-2 border-[#1C1917] bg-blue-50 flex items-start gap-2.5">

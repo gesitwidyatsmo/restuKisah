@@ -17,6 +17,11 @@ import type {
 } from '@/types/database';
 import type { WeddingFullData } from '@/lib/wedding-data-service';
 import { sortAdminDocuments } from '@/lib/admin-kua-presets';
+import {
+  normalizeWeddingMembers,
+  sortChecklistItems,
+  type RawWeddingMemberRow,
+} from '@/lib/checklist-presets';
 
 export interface WeddingMembershipItem {
   wedding: Wedding;
@@ -163,6 +168,8 @@ export const getWeddingInitialBundle = cache(
       { data: guests },
       { data: rundowns },
       { data: wishes },
+      { data: memberRows },
+      { data: ownerProfile },
     ] = await Promise.all([
       supabase
         .from('admin_documents')
@@ -194,6 +201,15 @@ export const getWeddingInitialBundle = cache(
         .select('*')
         .eq('wedding_id', weddingId)
         .order('created_at', { ascending: false }),
+      supabase
+        .from('wedding_members')
+        .select('user_id, role, profile:profiles(id, full_name, avatar_url)')
+        .eq('wedding_id', weddingId),
+      supabase
+        .from('profiles')
+        .select('id, full_name, avatar_url')
+        .eq('id', (wedding as Wedding).owner_id)
+        .maybeSingle(),
     ]);
 
     const normalizedBudgets: BudgetItem[] = ((budgets ?? []) as Array<
@@ -224,11 +240,15 @@ export const getWeddingInitialBundle = cache(
         target_budget: Number((wedding as Wedding).target_budget ?? 0),
       },
       adminDocuments: sortAdminDocuments((docs ?? []) as AdminDocument[]),
-      checklists: (checklists ?? []) as ChecklistItem[],
+      checklists: sortChecklistItems((checklists ?? []) as ChecklistItem[]),
       budgetItems: normalizedBudgets,
       guests: normalizedGuests,
       rundown: (rundowns ?? []) as RundownItem[],
       wishes: (wishes ?? []) as Wish[],
+      members: normalizeWeddingMembers(
+        (memberRows ?? []) as RawWeddingMemberRow[],
+        ownerProfile as { id: string; full_name?: string | null; avatar_url?: string | null } | null
+      ),
     };
   }
 );

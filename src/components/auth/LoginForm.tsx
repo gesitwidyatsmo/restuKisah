@@ -10,12 +10,14 @@ import {
   EyeOff,
   Loader2,
   Lock,
+  LogOut,
   Mail,
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
 import {
   loginAction,
+  logoutAction,
   resendVerificationAction,
   type AuthActionState,
 } from '@/app/actions/auth';
@@ -24,9 +26,14 @@ import GoogleOAuthButton from '@/components/auth/GoogleOAuthButton';
 interface LoginFormProps {
   nextPath: string;
   initialError?: string;
+  activeSessionEmail?: string;
 }
 
-export default function LoginForm({ nextPath, initialError }: LoginFormProps) {
+export default function LoginForm({
+  nextPath,
+  initialError,
+  activeSessionEmail,
+}: LoginFormProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [state, formAction, isPending] = useActionState<
     AuthActionState | undefined,
@@ -56,6 +63,33 @@ export default function LoginForm({ nextPath, initialError }: LoginFormProps) {
           <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
           <div className="space-y-2">
             <p>{displayError}</p>
+            {activeSessionEmail && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-[#1C1917] text-[11px] font-semibold text-stone-800 space-y-2">
+                <p>
+                  Browser ini masih masuk sebagai{' '}
+                  <strong className="text-[#1C1917]">{activeSessionEmail}</strong>.
+                  Keluar terlebih dahulu jika ingin memverifikasi atau masuk ke akun lain.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <form action={logoutAction}>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#1C1917] text-[11px] font-bold text-[#1C1917] hover:bg-stone-50"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      <span>Keluar Akun Ini</span>
+                    </button>
+                  </form>
+                  <Link
+                    href="/dashboard"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-300 border border-[#1C1917] text-[11px] font-bold text-[#1C1917] hover:bg-rose-200"
+                  >
+                    <span>Buka Dashboard</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+              </div>
+            )}
             {state?.unverifiedEmail && (
               <form action={resendFormAction}>
                 <input type="hidden" name="email" value={state.unverifiedEmail} />

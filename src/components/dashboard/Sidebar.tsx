@@ -72,7 +72,14 @@ interface SidebarProps {
 
 export default function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
-  const { wedding, adminRegionProfile, userWeddings, switchWedding } = useDashboard();
+  const {
+    wedding,
+    adminRegionProfile,
+    userWeddings,
+    weddingMembers,
+    openTeamModal,
+    switchWedding,
+  } = useDashboard();
   const formattedShortDate = formatWeddingDateIndo(wedding.wedding_date, 'short');
   const adminNavLabel =
     adminRegionProfile.marriage_type === 'disdukcapil'
@@ -154,6 +161,23 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }: Sidebar
                 <span>Baru</span>
               </Link>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile?.();
+                openTeamModal();
+              }}
+              className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#1C1917] hover:bg-amber-50 text-[11px] font-bold text-[#1C1917] flex items-center justify-between transition-colors"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-purple-700" />
+                <span>Tim &amp; Kolaborator</span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded-md bg-purple-100 border border-[#1C1917] text-[10px]">
+                {weddingMembers.length}
+              </span>
+            </button>
           </div>
         </div>
 
